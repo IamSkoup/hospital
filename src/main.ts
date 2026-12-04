@@ -14,6 +14,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#world')!;
 const game = document.querySelector<HTMLDivElement>('#game')!;
 game.innerHTML = `
 <div id="shade"></div>
+<div id="graphics-status" role="status" hidden>Восстанавливаем графику…</div>
 <section id="menu" aria-labelledby="title">
   <div class="brand">Капаневская больница №46</div>
   <h1 id="title">Ночной<br>приём</h1>
@@ -395,9 +396,13 @@ get<HTMLButtonElement>('grab').onclick=()=>broom(true);
 const muteButton=get<HTMLButtonElement>('mute');
 function showMute(){muteButton.setAttribute('aria-pressed',String(muted));muteButton.textContent=muted?'Звук выключен':'Звук включён';}
 muteButton.onclick=()=>{muted=!muted;save('mute',muted);showMute();sound();if(paused&&audio)void audio.ctx.suspend();};
+const qualityNames=['низкая','средняя','высокая'];
+function showQuality(actual:number){
+  get('quality').textContent='Графика: '+qualityNames[quality]+(actual<quality?' · авто: '+qualityNames[actual]:'');
+}
+view.onQualityChange=showQuality;
 get<HTMLButtonElement>('quality').onclick=()=>{
-  quality=(quality+1)%3;view.setQuality(quality);
-  get('quality').textContent='Графика: '+['низкая','средняя','высокая'][quality];
+  quality=(quality+1)%3;view.setQuality(quality);showQuality(view.quality);
 };
 canvas.onclick=()=>{if(view.mode==='play'||view.mode==='cut'&&!paused)lock();};
 document.addEventListener('mousemove',e=>{
@@ -421,12 +426,25 @@ window.addEventListener('keydown',event=>{
 });
 window.addEventListener('keyup',event=>view.keys.delete(event.code));
 window.addEventListener('blur',()=>view.keys.clear());
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&view.mode==='play')pause();});
+document.addEventListener('visibilitychange',()=>{
+  prior=0;
+  if(document.hidden&&(view.mode==='play'||view.mode==='cut'))pause();
+});
 
 let prior=0;
 let uiAt=0;
+view.onContextChange=lost=>{
+  prior=0;
+  get('graphics-status').hidden=!lost;
+  if(lost&&audio)void audio.ctx.suspend().catch(()=>{});
+  if(!lost&&!paused)audio?.enable();
+};
 function frame(ms:number){
-  const dt=prior?Math.min(.1,(ms-prior)/1000):.016;prior=ms;
+  requestAnimationFrame(frame);
+  if(view.contextLost||document.hidden){prior=0;return;}
+  const elapsed=prior?Math.max(0,(ms-prior)/1000):.016;
+  const dt=Math.min(.1,elapsed);
+  prior=ms;
   if(!paused){
     if(phase==='qte'){
       qteTime-=dt;
@@ -435,7 +453,7 @@ function frame(ms:number){
     }else if(phase==='fail'){
       failureTime-=dt;
       if(failureTime<=0){failPanel.hidden=true;document.body.classList.remove('failed');retry();}
-    }else cinema.step(dt);
+    }else cinema.step(Math.min(2,elapsed));
     if(noticeTime>0&&(noticeTime-=dt)<=0)notice.hidden=true;
     if(eggTime>0&&(eggTime-=dt)<=0){caption();activeEgg=undefined;}
     if(view.mode==='play')updateObjective(dt);
@@ -452,7 +470,6 @@ function frame(ms:number){
   view.update(ms,world);
   audio?.update(view.camera.position,view.direction,
     Math.abs(view.camera.position.x)<4&&Math.abs(view.camera.position.z)<3.73,world.weather,world.time);
-  requestAnimationFrame(frame);
 }
 view.onStep=surface=>audio?.step(surface);
 showMute();showMenu();requestAnimationFrame(frame);

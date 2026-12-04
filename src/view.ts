@@ -5,7 +5,6 @@ import { pathDistance,random } from './landscape';
 import type {Progress,XYZ} from './story';
 export type ViewMode='menu'|'play'|'cut'|'pause';
 export type Shot = { at: XYZ; target: XYZ; fov?: number; roll?: number; snap?: boolean };
-const weathers=['Ясно','Облачно','Дождь','Туман'] as const;
 const pivot=new T.Vector3(),desired=new T.Vector3(),look=new T.Vector3(),out=new T.Vector3();
 const day=new T.Color(0xa6b8ad),evening=new T.Color(0xc18964),night=new T.Color(0x101b22);
 const gray=new T.Color(0x8d9996), tint=new T.Color();
@@ -31,17 +30,23 @@ export class View {
   private fog=new T.FogExp2(0x929d86,.014);
   private rain:T.LineSegments;
   private rainPositions:Float32Array;
-  private fps=60;private resolution=1;private resizeAt=0;
+  private requestedQuality=1;
+  private slowFrames=0;
+  private fastFrames=0;
+  private shadowAt=0;
+  contextLost=false;
+  onQualityChange?: (quality:number)=>void;
+  onContextChange?: (lost:boolean)=>void;
   private sunRegion=new T.Vector3(0,0,4);
   private sunGlow=new T.Vector3();
   private skyMesh:T.Mesh;
   constructor(readonly canvas:HTMLCanvasElement){
-    this.renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+    this.renderer=new T.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});
     this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.04;
-    this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=T.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.type=T.PCFSoftShadowMap;
     this.renderer.setClearColor(0xa4a992);this.scene.fog=this.fog;
     this.scene.add(this.amb,this.sun,this.sun.target,this.torch,this.torch.target);
-    this.sun.castShadow=true;this.sun.shadow.mapSize.set(1536,1536);
+    this.sun.shadow.mapSize.set(1024,1024);
     this.sun.shadow.normalBias=.035;this.sun.shadow.bias=-.0002;
     Object.assign(this.sun.shadow.camera,{left:-36,right:36,top:36,bottom:-36,near:1,far:116});
     this.land=buildLand(this.scene);
@@ -75,21 +80,58 @@ export class View {
     const rainGeo=new T.BufferGeometry();rainGeo.setAttribute('position',new T.BufferAttribute(this.rainPositions,3));
     this.rain=new T.LineSegments(rainGeo,new T.LineBasicMaterial({color:0xb6c1be,opacity:.27,transparent:true}));this.rain.frustumCulled=false;this.scene.add(this.rain);
     const rng=random(4631);for(let i=0;i<this.rainPositions.length;i+=6){this.rainPositions[i]=rng()*24-12;this.rainPositions[i+1]=rng()*12;this.rainPositions[i+2]=rng()*24-12;}
-    this.renderer.domElement.addEventListener('webglcontextlost',event=>event.preventDefault());
+    canvas.addEventListener('webglcontextlost',event=>{
+      event.preventDefault();
+      this.contextLost=true;
+      this.onContextChange?.(true);
+    });
+    canvas.addEventListener('webglcontextrestored',()=>{
+      this.contextLost=false;
+      this.slowFrames=0;this.fastFrames=0;
+      this.applyQuality(0);
+      this.renderer.shadowMap.needsUpdate=true;
+      this.onContextChange?.(false);
+    });
     window.addEventListener('resize',()=>this.resize());
     this.resize();
     this.camera.position.set(13,5.25,22);this.camTarget.set(-4.3,3.8,0);
   }
   private resize(){
     this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.75)*this.resolution);
+    const pixelBudget=[320_000,1_150_000,2_300_000][this.quality];
+    const ratio=Math.min(devicePixelRatio,[.65,1,1.5][this.quality],Math.sqrt(pixelBudget/(innerWidth*innerHeight)));
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth,innerHeight,false);
   }
   setQuality(quality:number) {
-    this.quality=quality;this.resolution=[.7,1,1.1,1.35][quality];this.renderer.shadowMap.enabled=quality>0;
-    const size=[512,1024,1536,2048][quality];
-    this.sun.shadow.mapSize.set(size,size);this.sun.shadow.map?.dispose();this.sun.shadow.map=null;
+    this.requestedQuality=quality;
+    this.slowFrames=0;this.fastFrames=0;
+    this.applyQuality(quality);
+  }
+  private applyQuality(quality:number){
+    if(this.quality===quality)return;
+    this.quality=quality;
+    const size=quality===2?1536:1024;
+    if(this.sun.shadow.mapSize.width!==size){
+      this.sun.shadow.mapSize.set(size,size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map=null;
+    }
+    this.shadowAt=0;
     this.resize();
+    this.onQualityChange?.(quality);
+  }
+  private adaptQuality(elapsed:number){
+    if(this.mode==='pause'||elapsed>.7&&document.hidden)return;
+    this.slowFrames=elapsed>.072?this.slowFrames+1:Math.max(0,this.slowFrames-1);
+    this.fastFrames=elapsed<.021?this.fastFrames+1:0;
+    if(this.slowFrames>=3&&this.quality>0){
+      this.applyQuality(this.quality-1);
+      this.slowFrames=0;this.fastFrames=0;
+    }else if(this.fastFrames>=420&&this.quality<this.requestedQuality){
+      this.applyQuality(this.quality+1);
+      this.slowFrames=0;this.fastFrames=0;
+    }
   }
   setMode(mode:ViewMode){if(mode!==this.mode){this.mode=mode;this.keys.clear();}}
   teleport(x:number,z:number,yaw:number,y=floor(x,z,0)){
@@ -155,7 +197,9 @@ export class View {
     this.cast.rig.k.root.visible=false;
   }
   update(ms:number,state:Progress){
-    const seconds=ms/1000;this.dt=this.time?Math.min(.045,Math.max(.002,seconds-this.time)):.016;this.time=seconds;
+    const seconds=ms/1000,elapsed=this.time?seconds-this.time:.016;
+    this.dt=Math.min(.045,Math.max(.002,elapsed));this.time=seconds;
+    this.adaptQuality(elapsed);
     const dt=this.dt,p=this.hero;
     this.indoors=Math.abs(p.x)<4&&Math.abs(p.z)<3.72&&p.y<6;
     if(this.mode==='play'){this.move(state,dt);state.seconds+=dt;}
@@ -183,7 +227,13 @@ export class View {
     this.skyMesh.position.copy(this.camera.position);
     this.torch.visible=this.flash&&(this.mode==='play'||this.mode==='cut');
     this.torch.position.copy(this.camera.position);this.torch.target.position.copy(this.camera.position).addScaledVector(this.direction,10);
-    this.land.leafUpdate(seconds,this.camera.position,this.quality);
+    const shadow=power>.16&&this.quality>0;
+    this.sun.castShadow=shadow; this.renderer.shadowMap.enabled=shadow;
+    if(shadow&&seconds>=this.shadowAt){
+      this.renderer.shadowMap.needsUpdate=true;
+      this.shadowAt=seconds+.12;
+    }
+    this.land.leafUpdate(seconds,this.camera.position,this.quality,power<.2||weather==='Дождь');
     this.rain.visible=weather==='Дождь'&&!(Math.abs(this.camera.position.x)<4&&Math.abs(this.camera.position.z)<3.73);
     if(this.rain.visible){
       this.rain.position.set(this.camera.position.x,this.camera.position.y-4,this.camera.position.z);
@@ -193,13 +243,6 @@ export class View {
         this.rainPositions[i+3]=x-.10;this.rainPositions[i+4]=this.rainPositions[i+1]+.51;this.rainPositions[i+5]=z+.04;
       }
       this.rain.geometry.getAttribute('position').needsUpdate=true;
-    }
-    this.fps=T.MathUtils.lerp(this.fps,1/dt,.027);
-    if(seconds>this.resizeAt+7 && this.mode==='play'){
-      this.resizeAt=seconds;
-      const best=[.7,1,1.1,1.35][this.quality];
-      const next=this.fps<40?Math.max(.57,this.resolution-.1):this.fps>56?Math.min(best,this.resolution+.05):this.resolution;
-      if(next!==this.resolution){this.resolution=next;this.resize();}
     }
     this.renderer.render(this.scene,this.camera);
   }

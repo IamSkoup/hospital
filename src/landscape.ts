@@ -131,7 +131,7 @@ export function foliage(scene:T.Scene,solids:Solid[]){
       shader.vertexShader='uniform float windTime;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n#ifdef USE_INSTANCING\nvec3 w=instanceMatrix[3].xyz; transformed.x += '+factor+' * sin(windTime*1.6+w.x*.19+w.z*.14) * (position.y+.22);\n#endif');
     };mat.customProgramCacheKey=()=>String(factor);
   }
-  const leafGeo=[canopy(5,2),canopy(13,1)],rockGeo=canopy(27,0);
+  const leafGeo=[canopy(5,2),canopy(13,1)],farLeaf=canopy(13,0),rockGeo=canopy(27,0);
   const trunks=[new T.CylinderGeometry(.42,.91,1,7),new T.CylinderGeometry(.31,1,1,6)];
   const bark=[surface('wood',0x978470),surface('wood',0xc6c0a9)];
   const colors=[0x658047,0x72954b,0x52764a,0x83924f,0x8f874f,0x637b48,0x577454,0x939d55];
@@ -170,7 +170,7 @@ export function foliage(scene:T.Scene,solids:Solid[]){
     }
     logs.forEach((set,i)=>instances(root,trunks[i],bark[i],set,Math.abs(tx)<2&&Math.abs(tz)<2));
     leaves.forEach((set,i)=>instances(near,leafGeo[i],green,set,Math.abs(tx)<2&&Math.abs(tz)<2));
-    instances(far,leafGeo[1],green,distant,false);instances(near,blade,grass,grasses,false);
+    instances(far,farLeaf,green,distant,false);instances(near,blade,grass,grasses,false);
     instances(near,rockGeo,M.stone,stones,false);instances(near,rockGeo,green,limbs,false);
     chunks.push({root,x,z,near,far,outer});
   }
@@ -180,9 +180,16 @@ export function foliage(scene:T.Scene,solids:Solid[]){
     if(pathDistance(x,z)>1.75)accents.push(item(x,height(x,z),z,.55+r()*.65,.26+r()*.6,.55+r()*.65,colors[Math.floor(r()*colors.length)]));
   }
   instances(scene,blade,grass,accents,false);
-  return (time:number,camera:T.Vector3,quality:number)=>{
+  return (time:number,camera:T.Vector3,quality:number,lowVisibility:boolean)=>{
     clock.value=time;
-    for(const c of chunks){const dist=Math.hypot(c.x-camera.x,c.z-camera.z);c.root.visible=dist<285+quality*58;
-      const detail=dist<75+quality*19&&!c.outer;c.near.visible=detail;c.far.visible=!detail;}
+    const detailDistance=[34,57,83][quality];
+    const forestDistance=(lowVisibility?[112,153,205]:[155,235,339])[quality];
+    for(const c of chunks){
+      const dist=Math.hypot(c.x-camera.x,c.z-camera.z);
+      c.root.visible=dist<forestDistance;
+      if(!c.root.visible)continue;
+      const detail=dist<detailDistance&&!c.outer;
+      c.near.visible=detail;c.far.visible=!detail;
+    }
   };
 }

@@ -5,6 +5,7 @@ button{font:inherit;cursor:pointer;color:inherit}
 button:focus-visible{outline:2px solid #f5cc92;outline-offset:4px}
 [hidden]{display:none!important}
 #world,#game,#shade,#hud{position:fixed;inset:0;width:100%;height:100%}
+#graphics-status{position:absolute;z-index:2;top:1rem;left:50%;transform:translateX(-50%);max-width:90vw;background:#141b1d;border:1px solid #edbd7c80;padding:.7rem 1rem;border-radius:4px;text-align:center}
 #world{display:block;touch-action:none;filter:grayscale(0);transition:filter .35s}
 #game,#shade,#hud{pointer-events:none}
 #shade{background:radial-gradient(ellipse at 50% 46%,transparent 46%,#060c0eaf 130%)}
