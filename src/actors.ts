@@ -1,13 +1,11 @@
 import * as T from 'three';
-import {M, box, cyl, group, height, matte, oval, route, surface} from './landscape';
-import { floor } from './props';
-import type {Progress,Speaker} from './story';
-const tau=2*Math.PI;
+import {M, box, cyl, group, matte, oval, surface} from './landscape';
+
 const fabric=(color:number)=>surface('cloth',color);
 const darker=(color:number)=>matte(color);
 const eye=darker(0xe4ddca),pupil=darker(0x30291e),white=darker(0xdac6a0);
-type Motion={speed:number; crouch?:boolean; sit?:boolean; lie?:boolean; talk?:number; look?:number; work?:boolean; air?:boolean};
-type Rig={root:T.Group; anchor:number; pose:(time:number,m:Motion)=>void; feet:T.Group};
+type Motion={speed:number; crouch?:boolean; sit?:boolean; lie?:boolean; talk?:number; look?:number; work?:boolean; air?:boolean; fallen?:boolean; hold?:boolean};
+type Rig={root:T.Group; anchor:number; pose:(time:number,m:Motion)=>void; feet:T.Group; hand?:T.Group};
 function human(scene:T.Scene,variant:'k'|'l'|'d'):Rig{
   const k=variant==='d'?.755:variant==='l'?1.045:1;
   const root=group(scene),body=group(root);root.scale.setScalar(k);
@@ -76,10 +74,12 @@ function human(scene:T.Scene,variant:'k'|'l'|'d'):Rig{
   function pose(time:number,m:Motion) {
     const stride=Math.min(1,m.speed*.54), phase=time*(m.speed>4?13:8.7), sit=m.sit?1:0,c=m.crouch?.65:0;
     body.position.y=-sit*.31-c*.29+Math.abs(Math.sin(phase))*stride*.032;
+    body.rotation.z=m.fallen?Math.PI/2:0;
+    body.position.y+=m.fallen?.23:0;
     body.rotation.x=.1*stride+c*.53+(m.air?.09:0);
     arms.forEach(({shoulder,elbow},i)=>{
       const s=i?1:-1;shoulder.rotation.z=.115*s;
-      shoulder.rotation.x=-s*Math.sin(phase)*.72*stride-(m.work?.55+.38*Math.sin(time*5+i):0)-sit*.26;
+      shoulder.rotation.x=(m.hold&&i===1?-1.08:0)-s*Math.sin(phase)*.72*stride-(m.work?.55+.38*Math.sin(time*5+i):0)-sit*.26;
       elbow.rotation.x=-.11-.31*stride-(m.work?.65:0)-(m.talk??0)*.20;
     });
     legs.forEach(({hip,knee},i)=>{
@@ -90,9 +90,9 @@ function human(scene:T.Scene,variant:'k'|'l'|'d'):Rig{
     head.rotation.x=(m.work?.16:0)+Math.sin(time*3)*((m.talk??0)*.07+.019);
     jaw.position.y=-.065-(m.talk??0)*(.018+.018*Math.abs(Math.sin(time*18)));
   }
-  return {root,pose,anchor:1.66*k,feet:body};
+  return {root,pose,anchor:1.66*k,feet:body,hand:arms[1].elbow};
 }
-function lion(scene:T.Scene):Rig{
+function lion(scene:T.Scene){
   const root=group(scene),body=group(root);
   const fur=surface('cloth',0xbb8b57),shade=matte(0x98673e),cream=matte(0xd2a879),dark=matte(0x563f33),nose=matte(0x654730);
   oval(body,fur,0,.73,-.08,.245,.31,.72);
@@ -100,6 +100,8 @@ function lion(scene:T.Scene):Rig{
   oval(body,fur,0,.77,.44,.261,.345,.33);
   oval(body,fur,0,.73,-.56,.225,.264,.296);
   const head=group(body,0,.988,.61);
+  const red = new T.MeshBasicMaterial({color:0xff1916});
+  const eyes=group(head); eyes.visible=false;
   oval(head,fur,0,.055,.129,.232,.232,.27);
   oval(head,shade,0,.224,.117,.077,.057,.219);
   for(const s of [-1,1]){
@@ -109,6 +111,7 @@ function lion(scene:T.Scene):Rig{
     oval(head,M.orange,s*.118,.088,.368,.049,.028,.02).rotation.z=-s*.25;
     oval(head,pupil,s*.114,.09,.385,.012,.024,.008);
     oval(head,white,s*.119,.1,.39,.009,.007,.004);
+    oval(eyes,red,s*.116,.089,.393,.041,.024,.013);
     oval(head,fur,s*.114,.124,.347,.082,.038,.042).rotation.z=-s*.3;
     for(let i=0;i<3;i++)oval(head,shade,s*(.092+.021*i),-.033-.012*(i%2),.465-.012*i,.009,.007,.006);
   }
@@ -151,91 +154,9 @@ function lion(scene:T.Scene):Rig{
     head.rotation.x=Math.sin(time*3)*.035-(m.talk??0)*.075+l*.18;
     jaw.rotation.x=(m.talk??0)*(.14+.24*Math.abs(Math.sin(time*15)));
   }
-  return {root,pose,anchor:1.11,feet:body};
+  return {root,pose,anchor:1.11,feet:body,eyes};
 }
-type Walk=[number,number];
-type Cast=Record<'k'|Speaker,Rig>;
-const points:Record<Speaker,Walk[]>={l:[[1.8,6.1],[5.3,7.42],[-3.4,6],[-5,3],[2.5,9.1]],d:[[2.3,9.82],[8.65,8.35],[10.8,3.8],[5.4,12.8],[-1.88,11.2]],z:[[103,-98],[104,-104],[109.4,-112],[120,-103],[119,-99]]};
-type NPC={who:Speaker; node:number; wait:number; path:Walk[]; speed:number; pose:Motion; key:string};
-function navigation(start:T.Vector3,goal:Walk,can:(x:number,z:number)=>boolean):Walk[]{
-  const sx=Math.round(start.x),sz=Math.round(start.z),tx=Math.round(goal[0]),tz=Math.round(goal[1]);
-  type Node={x:number;z:number;cost:number;score:number;parent?:Node};
-  const list:Node[]=[{x:sx,z:sz,cost:0,score:0}];const seen=new Map<string,number>();let iter=0;
-  while(list.length&&iter++<750){
-    list.sort((a,b)=>b.score-a.score);const best=list.pop()!;
-    if(Math.hypot(tx-best.x,tz-best.z)<1.2){
-      const path:Walk[]=[goal];let n:Node|undefined=best;
-      while(n?.parent){path.push([n.x,n.z]);n=n.parent;}
-      return path.reverse();
-    }
-    for(const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]]){
-      const x=best.x+dx,z=best.z+dz,cost=best.cost+Math.hypot(dx,dz),key=x+':'+z;
-      if((seen.get(key)??Infinity)<=cost||!can(x,z)||(dx&&dz&&(!can(best.x+dx,best.z)||!can(best.x,best.z+dz))))continue;
-      seen.set(key,cost);list.push({x,z,cost,score:cost+Math.hypot(tx-x,tz-z),parent:best});
-    }
-  }
-  return [];
-}
-const angle=(n:number)=>Math.atan2(Math.sin(n),Math.cos(n));
-export function actors(scene:T.Scene, blocked:(x:number,y:number,z:number,door:boolean,r?:number)=>boolean){
-  const rig:Cast={k:human(scene,'k'),l:human(scene,'l'),d:human(scene,'d'),z:lion(scene)};
-  const npcs:NPC[]=(['l','d','z'] as const).map(who=>({who,node:0,wait:2,path:[],speed:0,pose:{speed:0},key:''}));
-  function put(who:Speaker,x:number,z:number,y=height(x,z)){
-    rig[who].root.position.set(x,y,z);const n=npcs.find(n=>n.who===who)!;n.path=[];n.wait=1;n.key='';
-  }
-  points.l[0]=[1.9,6.15];
-  for(const who of ['l','d','z'] as const)put(who,...points[who][0]);
-  function update(time:number,dt:number,state:Progress,hero:T.Vector3,dialogue:Speaker|undefined,voice:number,cut?:'arrival'|'garden'|'commission'){
-    for(const n of npcs){
-      const {who}=n,a=rig[who],p=a.root.position, distance=Math.hypot(hero.x-p.x,hero.z-p.z);
-      const home=!cut&&state.chapter===7&&who==='z'&&p.x<40;
-      const atFence=who==='z'&&state.chapter===5;
-      const nearPlayer=distance<3.6&&Math.abs(hero.y-p.y)<2 && state.chapter!==7;
-      const hold=!!dialogue&&!cut;
-      const pace=who==='z'?1.62:1.16;
-      let way:Walk[];
-      if(cut==='arrival'){
-        way=who==='z'?[[15.85,-11.92]]:who==='l'?[[.2,5.4]]:[[1.5,6.1]];
-      }else if(cut==='garden'||state.chapter===6&&who==='z'&&p.x<97){
-        way=who==='z'?route.slice(4).map(([x,z])=>[x,z] as Walk):points[who];
-      }else if(cut==='commission'||home){
-        way=who==='z'?[[5.65,10.75]]:who==='l'?[[3.8,8.28]]:[[2.21,9.73]];
-      }else if(atFence){
-        way=[[15.85,-11.92],[16.4,-13.6]];
-      }else if(who!=='z'&&(state.weather==='Дождь'||state.time>21)){
-        way=who==='l'?[[.75,4.87],[1.55,4.82]]:[[2.75,4.82],[3.6,4.64]];
-      }else {way=points[who];}
-      if(!hold&&(!nearPlayer||cut)){
-        const key=way.map(v=>v.join(',')).join('/');
-        if(key!==n.key){n.path=[];n.node=0;n.wait=0;n.key=key;}
-        if(!n.path.length){
-          n.wait-=dt;
-          if(n.wait<=0){
-            const target=way[n.node%way.length];n.node++;
-            if(Math.hypot(p.x-target[0],p.z-target[1])>.35)n.path=navigation(p,target,(x,z)=>!blocked(x,floor(x,z,0),z,!!state.props.door,.18));
-            if(!n.path.length)n.wait=2.8;
-          }
-        }
-        const next=n.path[0];
-        if(next){
-          const dx=next[0]-p.x,dz=next[1]-p.z,len=Math.hypot(dx,dz),run=cut==='arrival'?who!=='z':cut==='garden'||who==='z'&&state.chapter===6&&p.x<97;
-          n.speed=run?(who==='z'?4.2:3.35):pace;
-          if(len<.15){n.path.shift();if(!n.path.length)n.wait=4.2+Math.sin(time*2)*1.6;}
-          else {
-            const step=Math.min(len,n.speed*dt);p.x+=dx/len*step;p.z+=dz/len*step;p.y=floor(p.x,p.z,p.y);
-            a.root.rotation.y+=angle(Math.atan2(dx,dz)-a.root.rotation.y)*Math.min(1,dt*7);
-          }
-        }else n.speed=0;
-      }else n.speed=0;
-      const target=dialogue && dialogue!==who?rig[dialogue].root.position:hero;
-      const facing=angle(Math.atan2(target.x-p.x,target.z-p.z)-a.root.rotation.y);
-      if(!n.speed&&(nearPlayer||dialogue===who)&&!cut)a.root.rotation.y+=facing*Math.min(1,dt*3);
-      n.pose={speed:n.speed,talk:dialogue===who?voice:0,look:nearPlayer||dialogue?T.MathUtils.clamp(facing,-.48,.48):undefined,
-        sit:!n.speed&&!dialogue&&!nearPlayer&&!cut&&((who==='z'&&n.node%3===0)||(who==='d'&&n.node%4===0)),
-        lie:who==='z'&&!n.speed&&!dialogue&&!nearPlayer&&!cut&&n.node%4===1,
-        work:who==='l'&&!n.speed&&!dialogue&&!cut};
-      a.pose(time,n.pose);
-    }
-  }
-  return {rig,put,update};
+
+export function actors(scene:T.Scene){
+  return {rig:{k:human(scene,'k'),l:human(scene,'l'),d:human(scene,'d'),z:lion(scene)}};
 }

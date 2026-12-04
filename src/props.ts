@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {M, batch, beam, box, cyl, foliage, ground, group, height, label, mesh, oval, random, surface, type Solid} from './landscape';
-import {objects,type XYZ} from './story';
+import {objects} from './map-points';
+import type {XYZ} from './story';
 const rand=random(465);
 const old=()=>M.old[Math.floor(rand()*M.old.length)],fresh=()=>M.fresh[Math.floor(rand()*M.fresh.length)];
 const soot=M.soot,metal=M.iron;
@@ -31,9 +32,9 @@ function basket(g:T.Object3D,x=0,y=0,z=0,kind='empty',blue=false){
     else oval(g,M.potato,c,y+.419,d,.071,.053,.06).rotation.y=a;
   }
 }
-function windowFrame(g:T.Object3D,x:number,y:number,z:number,w:number,h:number,isNew=false){
+function windowFrame(g:T.Object3D,x:number,y:number,z:number,w:number,h:number,isNew=false,panes=g){
   const m=isNew?M.fresh[1]:M.old[1];
-  box(g,M.glass,x,y,z,w,h,.032);
+  box(panes,M.glass,x,y,z,w,h,.032);
   for(const a of [-1,1]){
     box(g,m,x+a*w/2,y,z,.09,h+.14,.12);box(g,m,x,y+a*h/2,z,w+.16,.088,.14);
   }
@@ -97,10 +98,15 @@ export function buildLand(scene:T.Scene){
   const yard=group(scene), indoors=group(scene), upstairs=group(scene), zyard=group(scene), track=group(scene);
   const models:Record<string,T.Group>={};
   const get=(id:string)=>{const [x,y,z]=objects[id].pos;const g=group(scene,x,y,z);g.userData.defaultPosition=[x,y,z];models[id]=g;return g;};
+  const breakableFloor=group(scene), glass=group(scene);
   for(let i=0;i<28;i++){
     const z=-3.68+i*.271;
     box(indoors,old(),0,.075,z,8.05,.14,.262);
-    box(upstairs,fresh(),0,3.15,z,8.05,.16,.265);
+    if(z>-.38&&z<1.18){
+      box(upstairs,fresh(),-2.95,3.15,z,2.15,.16,.265);
+      box(breakableFloor,fresh(),-1.2,3.15,z,1.35,.16,.265);
+      box(upstairs,fresh(),1.75,3.15,z,4.56,.16,.265);
+    }else box(upstairs,fresh(),0,3.15,z,8.05,.16,.265);
   }
   function wall(parent:T.Group,isNew:boolean,y:number,h:number,side:number,holes:{a:number;b:number;lo:number;hi:number}[]){
     const pick=isNew?fresh:old,d=side%2?7.46:8, count=Math.round(d/.23);
@@ -121,7 +127,7 @@ export function buildLand(scene:T.Scene){
   wall(upstairs,true,3.23,2.38,0,[{a:-2.25,b:-1.32,lo:.88,hi:1.72}]);
   wall(upstairs,true,3.23,2.38,1,[{a:-3.72,b:-2.53,lo:0,hi:2.14}]);
   wall(upstairs,true,3.23,2.38,2,[]);wall(upstairs,true,3.23,2.38,3,[]);
-  windowFrame(yard,-2,1.59,3.755,1.2,1.04);windowFrame(upstairs,-1.8,4.52,3.757,.87,.79,true);
+  windowFrame(yard,-2,1.59,3.755,1.2,1.04,false,glass);windowFrame(upstairs,-1.8,4.52,3.757,.87,.79,true);
   for(const side of [-1,1]){
     for(const z of [-3.61,3.61]){
       box(yard,M.old[1],side*3.96,2.82,z,.19,5.62,.21);
@@ -296,5 +302,5 @@ export function buildLand(scene:T.Scene){
   }
   const locations=Object.entries(objects).map(([id,f])=>({id,at:new T.Vector3(...f.pos)}));
   const applyPosition=(id:string,coords:XYZ)=>{models[id]?.position.set(...coords);locations.find(v=>v.id===id)?.at.set(...coords);};
-  return {models,door,lamp,porch,chestLid,bulbMaterial,locations,applyPosition,leafUpdate,blocked,nearby};
+  return {models,door,glass,breakableFloor,lamp,porch,chestLid,bulbMaterial,locations,applyPosition,leafUpdate,blocked,nearby};
 }

@@ -20,7 +20,7 @@ export class LocalTTSProvider {
     this.voiceBus=new GainNode(context,{gain:this.volume});this.meter=new AnalyserNode(context,{fftSize:128});
     this.audioSignal=new Uint8Array(new ArrayBuffer(this.meter.fftSize));
     this.panner.connect(this.filter).connect(this.voiceBus).connect(this.meter).connect(context.destination);
-    for(const who of ['l','d','z'])void fetch(audioBase+who+'.json').then(r=>r.ok?r.json():{}).then(d=>Object.assign(this.manifest,d)).catch(()=>{});
+    for(const who of ['l','d','z','k'])void fetch(audioBase+who+'.json').then(r=>r.ok?r.json():{}).then(d=>Object.assign(this.manifest,d)).catch(()=>{});
   }
   duration(line:Line) {return this.manifest[line.id] ?? Math.max(1.7,line.text.length/14+.55);}
   private get(id:string) {
@@ -58,8 +58,8 @@ export class LocalTTSProvider {
     return Math.min(1,sum/(this.audioSignal.length*17));
   }
 }
-type Cue='menu'|'intro'|'trail'|'investigation'|'zira'|'credits'|'night';
-const cueNotes:Record<Cue,number[]>={menu:[48,55,60,62,63,58,55,50],intro:[50,57,62,67,65,57,53,52],trail:[57,64,67,69,65,62,60,55],investigation:[45,52,55,56,50,53,47,51],zira:[43,55,58,62,60,63,55,46],credits:[48,55,62,64,67,62,57,55],night:[43,50,57,60,53,55,52,48]};
+type Cue='menu'|'intro'|'trail'|'investigation'|'zira'|'credits'|'night'|'chase';
+const cueNotes:Record<Cue,number[]>={menu:[48,55,60,62,63,58,55,50],intro:[50,57,62,67,65,57,53,52],trail:[57,64,67,69,65,62,60,55],investigation:[45,52,55,56,50,53,47,51],zira:[43,55,58,62,60,63,55,46],credits:[48,55,62,64,67,62,57,55],chase:[34,34,37,34,33,33,36,33],night:[43,50,57,60,53,55,52,48]};
 export class Soundscape{
   readonly ctx:AudioContext;
   readonly tts:LocalTTSProvider;
@@ -98,6 +98,18 @@ export class Soundscape{
     o.connect(f).connect(g).connect(this.effects);g.gain.setValueAtTime(amount,at);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
     o.start(at,Math.random());o.stop(at+duration+.01);
   }
+  event(kind:'breath'|'bang'|'glass'|'fall'|'growl'|'burner'|'ring'){
+    const t=this.ctx.currentTime;
+    switch(kind){
+      case 'breath': this.noiseBurst(t,.34,825,.68); this.noiseBurst(t+.35,.41,570,.50); break;
+      case 'bang': this.noiseBurst(t,.29,1440,1.2); this.tone(114,35,t,.38,.39,this.effects); break;
+      case 'glass': for(let i=0;i<8;i++)this.noiseBurst(t+i*.027,.18,2350+i*460,.60); break;
+      case 'fall': this.noiseBurst(t,.54,415,.92); this.tone(126,38,t,.44,.45,this.effects,'triangle'); break;
+      case 'growl': this.noiseBurst(t,.68,260,.70); this.tone(69,43,t,.54,.34,this.effects,'sawtooth'); break;
+      case 'burner': this.noiseBurst(t,.72,1110,.64); break;
+      case 'ring': this.tone(440,440,t,.28,.10,this.effects); this.tone(520,520,t+.34,.27,.08,this.effects); break;
+    }
+  }
   step(surface:'wood'|'leaves'|'soil'){const t=this.ctx.currentTime;this.noiseBurst(t,.15,surface==='wood'?305:surface==='leaves'?1050:545,surface==='leaves'?.49:.38);if(surface==='wood')this.tone(138,61,t,.18,.035,this.effects,'triangle');}
   effect(kind:'door'|'item'|'hint'){const t=this.ctx.currentTime;if(kind==='door'){this.noiseBurst(t,.46,660,.38);this.tone(228,105,t,.38,.032,this.effects,'triangle');}else if(kind==='item')this.noiseBurst(t,.2,900,.36);else {this.tone(441,440,t,.21,.038,this.effects);this.tone(660,660,t+.12,.33,.041,this.effects);}}
   knock(distance:number){
@@ -122,7 +134,7 @@ export class Soundscape{
         this.tone(hz*.5,hz*.5004,this.next,4.7,.054,this.music);
         this.tone(hz*1.498,hz*1.496,this.next+.25,2.5,.022,this.music);
       }
-      this.next+=this.cue==='investigation'?1.09:1.48;this.index++;
+      this.next+=this.cue==='investigation'?1.09:this.cue==='chase'?.46:1.48;this.index++;
     }
     const rain=weather==='Дождь';
     this.wind.gain.setTargetAtTime(inside?.036:(rain?.22:.112)+Math.sin(t*.61)*.036,t,.34);

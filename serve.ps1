@@ -1,4 +1,4 @@
-param([int]$Port=4618,[switch]$NoBrowser,[switch]$AsPagesSubdirectory)
+﻿param([int]$Port=4627,[switch]$NoBrowser,[switch]$AsPagesSubdirectory)
 $ErrorActionPreference = 'Stop'
 if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Choose a TCP port from 1024 to 65535.' }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'dist')) + [IO.Path]::DirectorySeparatorChar
@@ -20,9 +20,9 @@ function Send-Reply($stream,[string]$status,[string]$mime,[byte[]]$body,[bool]$h
 try {
   $listener.Start()
   $url = "http://127.0.0.1:$Port$prefix"
-  Write-Host "KapaniPride | Hospital 46"
+  Write-Host "KapaniPride | Night Shift"
   Write-Host "$url"
-  Write-Host 'Keep this window open while playing. Close it to stop the local server.'
+  Write-Host 'Оставьте это окно открытым во время игры.'
   if (-not $NoBrowser) { Start-Process $url }
   while ($true) {
     $client = $listener.AcceptTcpClient()
